@@ -1,0 +1,71 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>人声清理方案</title><style>*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#202c2c;font:16px/1.75 system-ui,sans-serif}main{max-width:54rem;margin:auto;padding:2rem clamp(1rem,4vw,3rem) 4rem}h1,h2{line-height:1.35}h2{margin-top:2rem;border-top:1px solid #ccd2d0;padding-top:1rem}table{display:block;overflow-x:auto;border-collapse:collapse}th,td{padding:.5rem .7rem;border:1px solid #cbd3d1;text-align:left}pre{padding:1rem;background:#193135;color:white;overflow:auto}code{overflow-wrap:anywhere}a{color:#075e69}li{margin:.35rem 0}.site-tabs{display:flex;flex-wrap:wrap;gap:6px 14px;padding:0 0 8px;margin:0 0 24px;border-bottom:1px solid #b9c4bf}.site-tabs a{padding:5px 7px;text-decoration:none}.site-tabs a[aria-current="page"]{font-weight:700;border-bottom:3px solid}</style></head><body><main><nav class="site-tabs" aria-label="方案与成片"><a href="index.html">爆款衍生方案</a><a href="voice.html" aria-current="page">人声清理方案</a><a href="broll.html">1. 换空镜</a><a href="copy.html">2. 换文案 80%</a><a href="reorder/index.html">3. 调顺序</a></nav><h1 id="voice">人声清理流程</h1>
+<p>先把人声做干净，再加 BGM。人声分两种来源，处理方法不同。动手前先确认用的是哪一种。</p>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>例子</th>
+<th>脏在哪</th>
+<th>用哪条流程</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>克隆配音（IndexTTS / fal）</td>
+<td>钢琴版 v1–v9</td>
+<td>克隆把参考录音里的原片 BGM 一起学了进去，每句下面有一层比人声低约 28 dB 的底噪</td>
+<td>流程一</td>
+</tr>
+<tr>
+<td>原片真人原声</td>
+<td>空镜变体 B01–B10 用的陈老原声</td>
+<td>人声和原片 BGM 混在一条轨里，分离不干净，停顿处会漏 BGM</td>
+<td>流程二</td>
+</tr>
+</tbody>
+</table>
+<h2>流程一：克隆配音（已验证，钢琴版在用）</h2>
+<p>脚本：<code>edit/videocode/tools/clean_voice.py</code>。用法：<code>python3 tools/clean_voice.py specs/&lt;name&gt;.json</code>，要在 <code>spec_variant.py</code> 之后、<code>spec_audio.py</code> 之前跑。</p>
+<ol>
+<li><strong>排成一整条</strong>：把逐句配音按时间线排好，不要逐句加增益（逐句 +11 dB 会削波，听起来“刺啦”）。</li>
+<li><strong>接缝淡入淡出</strong>：每句首尾各 8 ms，去掉接缝处的爆音。</li>
+<li><strong>只取人声</strong>：<code>demucs -n htdemucs_ft --two-stems vocals</code>，用 <code>vocals.wav</code>。</li>
+<li><strong>ffmpeg 清理链</strong>（单声道，44.1 kHz）：<pre><code>highpass=f=70,
+afftdn=nr=12:nf=-50:tn=1,
+agate=threshold=0.008:ratio=3:range=0.06:attack=5:release=120,
+loudnorm=I=-11:TP=-1.5:LRA=7,
+volume=2.5dB,
+alimiter=limit=0.84:attack=2:release=50:level=disabled
+</code></pre>
+这几步依次是：去 70 Hz 以下低频、降噪 12 dB、停顿处轻门限（压约 24 dB）、响度 −11 LUFS / 真峰值 −1.5、再加 2.5 dB、限幅到 −1.5 dB。</li>
+<li><strong>产出</strong>：<code>build/vo_&lt;name&gt;_master.wav</code>。之后 <code>spec_audio.py</code> 把它作为 <code>vo</code> 轨，音量 1，再单独铺 BGM。</li>
+</ol>
+<p><strong>验收</strong></p>
+<ul>
+<li>背景残留比人声低 40 dB 以上（实测从 −28 降到 −41 dB）。</li>
+<li>削波 0，孤立爆音 0。</li>
+<li>成片峰值不超过 −1 dBFS。</li>
+</ul>
+<h2>流程二：原片真人原声（还没解决干净）</h2>
+<p><strong>现状（2026-12-11）</strong>：<code>build/vo_ref_master.wav</code> 只做了 demucs 分离加响度处理，停顿处还能听到原片 BGM。空镜变体 B01–B10 用的就是这一条，所以只要去掉钢琴 BGM，残留就露出来了。</p>
+<p><strong>已经试过、不够用的做法</strong></p>
+<ul>
+<li><strong>照搬流程一的降噪加门限</strong>：停顿处残留基本没降。陈老语速快、停顿短，残留的音量和换气、句尾差不多，门限分不开。</li>
+<li><strong>demucs 二次分离</strong>：在第一次的 vocals 上再分一遍，改善可以忽略。</li>
+<li><strong>按说话能量压停顿</strong>：能量分布是连续的，找不到可靠的门限，脚本 <code>tools/clean_ref_voice.py</code> 留作实验。</li>
+<li><strong>原片减去 BS-Roformer 伴奏</strong>：用试听文件 <code>deliver/2026-12-10_BGM分离试听/BS-Roformer_全长.wav</code> 相减，增益对不上，反而更脏。</li>
+</ul>
+<p><strong>下一步要试</strong></p>
+<ul>
+<li><strong>A（推荐）</strong>：用 BS-Roformer 模型直接分人声（<code>audio-separator</code>，本机还没装，要下载模型），再走流程一第 4 步的清理链。好处是保留真人原声，原片字幕和换镜的时间点都不用动。</li>
+<li><strong>B</strong>：照流程一，用克隆音把原片文案重新配一遍，人声会和钢琴版一样干净。但要调用 fal 付费接口，配出来的时长和原片不一致，字幕和换镜要重新对齐，而且不再是真人原声。</li>
+</ul>
+<p><strong>验收（原声）</strong>：在说话停顿处放大 +18 dB 听，听不出原片旋律；其余指标同流程一。</p>
+<h2>检查方法</h2>
+<ul>
+<li><strong>残留有多少</strong>：把清理后的人声再过一遍 demucs，看 <code>no_vocals</code> 比 <code>vocals</code> 低多少 dB。</li>
+<li><strong>漏的是不是原片 BGM</strong>：拿成片停顿处的波形和原片音乐分轨（<code>audio/sep/htdemucs_ft/orig/</code> 下的 bass + drums + other）算相关度。接近 0 说明没漏；接近 1 说明漏了。</li>
+<li><strong>成片里只有一层音乐</strong>：停顿处和钢琴铺底 <code>build/bgm_&lt;name&gt;.wav</code> 的相关度高（约 0.9），和原片音乐的相关度低（低于 0.1）。</li>
+<li><strong>响度与削波</strong>：<code>ffmpeg -af ebur128=peak=true</code> 看 I 和 Peak，并统计 |采样| &gt; 0.98 的个数。</li>
+</ul>
+<h2>原文、脚本与试听</h2><ul><li><a href="plan-assets/%E4%BA%BA%E5%A3%B0%E6%B8%85%E7%90%86%E6%B5%81%E7%A8%8B.md">Markdown 原文</a></li><li><a href="plan-assets/clean_voice.py">钢琴版清理脚本</a></li><li><a href="plan-assets/BS-Roformer_65-80%E7%A7%92.wav">BS-Roformer_65-80秒</a></li><li><a href="plan-assets/BS-Roformer_%E5%85%A8%E9%95%BF.wav">BS-Roformer_全长</a></li><li><a href="plan-assets/MDX-Net_65-80%E7%A7%92.wav">MDX-Net_65-80秒</a></li></ul></main></body></html>
